@@ -34,15 +34,30 @@ export function isMemoryExtractionEnabled(env: {
 	return true;
 }
 
+// Wire schema sent to the model: NO range/length/size constraints. Anthropic's
+// structured-output (output_format) endpoint rejects `minimum`/`maximum` on
+// numbers, `minLength`/`maxLength` on strings, and `minItems`/`maxItems` on
+// arrays. Bounds are described in the prompt and enforced in code below via
+// `strictCandidateSchema` + slicing, not in the schema the provider validates.
 const rawCandidateSchema = z.object({
+	type: z.enum(["preference", "fact", "episode"]),
+	key: z.string().nullish(),
+	content: z.string(),
+	confidence: z.number()
+});
+
+const extractionSchema = z.object({
+	candidates: z.array(rawCandidateSchema)
+});
+
+// Applied to each candidate after generation: drops malformed items (empty or
+// oversized content, out-of-range confidence) that the unconstrained wire
+// schema can no longer reject on its own.
+const strictCandidateSchema = z.object({
 	type: z.enum(["preference", "fact", "episode"]),
 	key: z.string().max(64).nullish(),
 	content: z.string().min(1).max(500),
 	confidence: z.number().min(0).max(1)
-});
-
-const extractionSchema = z.object({
-	candidates: z.array(rawCandidateSchema).max(MAX_CANDIDATES)
 });
 
 type ExtractionResult = z.infer<typeof extractionSchema>;
@@ -136,12 +151,16 @@ export async function extractMemoryCandidates(
 		return [];
 	}
 
-	return result.candidates.map((c) => ({
-		type: c.type,
-		key: c.key ?? null,
-		content: c.content,
-		source: "inferred" as const,
-		confidence: c.confidence,
-		sourceThreadId
-	}));
+	return result.candidates
+		.map((c) => strictCandidateSchema.safeParse(c))
+		.flatMap((parsed) => (parsed.success ? [parsed.data] : []))
+		.slice(0, MAX_CANDIDATES)
+		.map((c) => ({
+			type: c.type,
+			key: c.key ?? null,
+			content: c.content,
+			source: "inferred" as const,
+			confidence: c.confidence,
+			sourceThreadId
+		}));
 }
