@@ -121,8 +121,11 @@ export async function evaluateCandidate(
 	// A missing score is only "certain" for an explicit human signal. An
 	// inferred candidate with no score must not coast through the gate as 1.0;
 	// fall back to a sub-threshold default so it needs a real score to promote.
+	// Non-finite scores (NaN/Infinity) are garbage input, not a real score —
+	// NaN would bypass every `<` floor check — so treat them as unscored too.
 	const confidence =
-		typeof candidate.confidence === "number"
+		typeof candidate.confidence === "number" &&
+		Number.isFinite(candidate.confidence)
 			? Math.max(0, Math.min(1, candidate.confidence))
 			: source === "inferred"
 				? UNSCORED_INFERRED_CONFIDENCE

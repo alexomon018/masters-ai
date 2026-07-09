@@ -56,6 +56,30 @@ describe("evaluateCandidate", () => {
 		expect(result).toMatchObject({ outcome: "rejected" });
 	});
 
+	it("rejects an inferred fact with non-finite confidence", async () => {
+		const nan = await evaluateCandidate({
+			type: "fact",
+			content: "User likes Vue",
+			confidence: Number.NaN,
+			sourceThreadId: "t1"
+		});
+		expect(nan).toMatchObject({
+			outcome: "rejected",
+			reason: "confidence below threshold"
+		});
+
+		const infinite = await evaluateCandidate({
+			type: "fact",
+			content: "User likes Vue",
+			confidence: Number.POSITIVE_INFINITY,
+			sourceThreadId: "t1"
+		});
+		expect(infinite).toMatchObject({
+			outcome: "rejected",
+			reason: "confidence below threshold"
+		});
+	});
+
 	it("rejects an inferred fact without provenance", async () => {
 		const result = await evaluateCandidate({
 			type: "fact",
@@ -76,7 +100,8 @@ describe("evaluateCandidate", () => {
 			sourceThreadId: "t1"
 		});
 		expect(result.outcome).toBe("accepted");
-		if (result.outcome === "accepted") expect(result.status).toBe("provisional");
+		if (result.outcome === "accepted")
+			expect(result.status).toBe("provisional");
 	});
 
 	it("marks a high-confidence inferred fact active", async () => {
@@ -112,7 +137,11 @@ describe("computeContentHash", () => {
 
 	it("differs across types and keys", async () => {
 		const fact = await computeContentHash("fact", null, "json");
-		const pref = await computeContentHash("preference", "response_format", "json");
+		const pref = await computeContentHash(
+			"preference",
+			"response_format",
+			"json"
+		);
 		expect(fact).not.toBe(pref);
 	});
 });

@@ -11,9 +11,9 @@ export const MAX_FACTS = 15;
 export const MAX_EPISODES = 4;
 
 interface BudgetedGroups {
-	preferences: MemoryView[];
-	facts: MemoryView[];
-	episodes: MemoryView[];
+	preferences: string[];
+	facts: string[];
+	episodes: string[];
 }
 
 // Memory content originates from users, so it must enter the prompt as inert
@@ -56,22 +56,27 @@ function sanitizeEntry(raw: string): string | null {
 }
 
 // Only active memory is injectable — provisional rows are deliberately withheld
-// until confirmed. Caller passes the result of listActive().
+// until confirmed. Caller passes the result of listActive(). Sanitization runs
+// before an entry counts against a budget, so a run of unsafe/empty rows can't
+// consume a category's slots and starve valid entries later in the ordering.
 function groupAndBudget(records: MemoryView[]): BudgetedGroups {
-	const preferences: MemoryView[] = [];
-	const facts: MemoryView[] = [];
-	const episodes: MemoryView[] = [];
+	const preferences: string[] = [];
+	const facts: string[] = [];
+	const episodes: string[] = [];
 
 	// Most-recently-updated first within each type (listActive already orders
 	// by updatedAt desc), so budgets drop the stalest entries.
 	for (const record of records) {
 		if (record.status !== "active") continue;
+		const value = sanitizeEntry(record.content);
+		if (!value) continue;
 		if (record.type === "preference" && preferences.length < MAX_PREFERENCES) {
-			preferences.push(record);
+			const key = sanitizeKey(record.key);
+			if (key) preferences.push(`- ${key}: ${value}`);
 		} else if (record.type === "fact" && facts.length < MAX_FACTS) {
-			facts.push(record);
+			facts.push(`- ${value}`);
 		} else if (record.type === "episode" && episodes.length < MAX_EPISODES) {
-			episodes.push(record);
+			episodes.push(`- ${value}`);
 		}
 	}
 
@@ -82,24 +87,11 @@ function groupAndBudget(records: MemoryView[]): BudgetedGroups {
 // stays byte-identical to the no-memory case (and the prompt cache stays warm)
 // for users without memory.
 export function buildMemoryBlock(records: MemoryView[]): string {
-	const { preferences, facts, episodes } = groupAndBudget(records);
-
-	const prefLines = preferences
-		.map((p) => {
-			const value = sanitizeEntry(p.content);
-
-			const key = sanitizeKey(p.key);
-			return value && key ? `- ${key}: ${value}` : null;
-		})
-		.filter((l): l is string => l !== null);
-	const factLines = facts
-		.map((f) => sanitizeEntry(f.content))
-		.filter((c): c is string => c !== null)
-		.map((c) => `- ${c}`);
-	const episodeLines = episodes
-		.map((e) => sanitizeEntry(e.content))
-		.filter((c): c is string => c !== null)
-		.map((c) => `- ${c}`);
+	const {
+		preferences: prefLines,
+		facts: factLines,
+		episodes: episodeLines
+	} = groupAndBudget(records);
 
 	if (
 		prefLines.length === 0 &&

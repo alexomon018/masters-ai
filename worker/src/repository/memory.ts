@@ -14,6 +14,11 @@ const fromStoredConfidence = (c: number): number => c / 100;
 
 const VISIBLE_STATUSES = ["active", "provisional"] as const;
 
+// Hard cap on rows a list query returns. Prompt assembly budgets to ~31
+// entries and the settings view is human-scale, so no legitimate caller needs
+// more; this keeps a pathologically large store from producing unbounded reads.
+const LIST_LIMIT = 500;
+
 export interface MemoryView {
 	memoryId: string;
 	type: UserMemory["type"];
@@ -81,6 +86,7 @@ export function makeMemoryRepo(db: Database): MemoryRepo {
 				schema.userMemoryTable.type,
 				desc(schema.userMemoryTable.updatedAt)
 			)
+			.limit(LIST_LIMIT)
 			.all();
 		return rows.map(toView);
 	}
@@ -182,16 +188,18 @@ export function makeMemoryRepo(db: Database): MemoryRepo {
 		return { outcome: "deduplicated", memoryId: liveMatch.memoryId };
 	}
 
-	// Supersede every live preference row for (user, key) whose value differs from
-	// the incoming one, pointing the audit trail at the row that is about to win.
-	async function supersedeOtherKeyValues(
+	// Query superseding every live preference row for (user, key) whose value
+	// differs from the incoming one, pointing the audit trail at the row that is
+	// about to win. Returned un-run so it can be batched atomically with the
+	// winner's insert.
+	function supersedeOtherKeyValuesQuery(
 		userId: string,
 		gated: AcceptedCandidate,
 		winnerMemoryId: string,
 		now: Date
-	): Promise<void> {
-		if (!(gated.type === "preference" && gated.key)) return;
-		await db
+	) {
+		if (!(gated.type === "preference" && gated.key)) return null;
+		return db
 			.update(schema.userMemoryTable)
 			.set({
 				status: "superseded",
@@ -206,8 +214,31 @@ export function makeMemoryRepo(db: Database): MemoryRepo {
 					inArray(schema.userMemoryTable.status, [...VISIBLE_STATUSES]),
 					ne(schema.userMemoryTable.contentHash, gated.contentHash)
 				)
-			)
-			.run();
+			);
+	}
+
+	// Supersession and insert must land together: if the insert fails after the
+	// supersession committed, the old preference row would stay hidden behind a
+	// supersededBy pointer to a row that never landed. D1 runs a batch as one
+	// implicit transaction, so a rejected insert rolls the supersession back.
+	async function insertWithSupersede(
+		userId: string,
+		gated: AcceptedCandidate,
+		memoryId: string,
+		now: Date
+	) {
+		const insert = db
+			.insert(schema.userMemoryTable)
+			.values(buildRow(userId, gated, memoryId, now));
+		const supersede = supersedeOtherKeyValuesQuery(
+			userId,
+			gated,
+			memoryId,
+			now
+		);
+		return tryCatch<unknown>(
+			supersede ? db.batch([supersede, insert]) : insert.run()
+		);
 	}
 
 	function buildRow(
@@ -257,12 +288,7 @@ export function makeMemoryRepo(db: Database): MemoryRepo {
 			// A preference is single-valued per key: a new value for an existing
 			// key supersedes the old row (kept for audit, hidden from retrieval)
 			// so the model never sees two conflicting values for the same setting.
-			await supersedeOtherKeyValues(userId, gated, memoryId, now);
-
-			const row = buildRow(userId, gated, memoryId, now);
-			const inserted = await tryCatch(
-				db.insert(schema.userMemoryTable).values(row).run()
-			);
+			const inserted = await insertWithSupersede(userId, gated, memoryId, now);
 			if (inserted.success) {
 				return { outcome: "written", memoryId, status: gated.status };
 			}
@@ -281,9 +307,11 @@ export function makeMemoryRepo(db: Database): MemoryRepo {
 			if (gated.key) {
 				const racedKey = await findLiveByKey(userId, gated.key);
 				if (racedKey) {
-					await supersedeOtherKeyValues(userId, gated, memoryId, now);
-					const reinserted = await tryCatch(
-						db.insert(schema.userMemoryTable).values(row).run()
+					const reinserted = await insertWithSupersede(
+						userId,
+						gated,
+						memoryId,
+						now
 					);
 					if (reinserted.success) {
 						return { outcome: "written", memoryId, status: gated.status };

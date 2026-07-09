@@ -175,7 +175,12 @@ export const userMemoryTable = sqliteTable(
 		check(
 			"user_memory_status",
 			sql`${table.status} IN ('active', 'provisional', 'revoked', 'superseded')`
-		)
+		),
+		check(
+			"user_memory_source",
+			sql`${table.source} IN ('user_stated', 'inferred', 'admin_set')`
+		),
+		check("user_memory_confidence", sql`${table.confidence} BETWEEN 0 AND 100`)
 	]
 );
 

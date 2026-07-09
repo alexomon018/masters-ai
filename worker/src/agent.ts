@@ -218,15 +218,16 @@ export class MastersChatAgent extends AIChatAgent<Env> {
 
 	private async loadMemoryBlock(userId: string): Promise<string> {
 		if (!this.env.THREAD_INDEX) return "";
-		try {
-			const records = await makeMemoryRepo(getDb(this.env)).listActive(userId);
-			return buildMemoryBlock(records);
-		} catch (error) {
+		const records = await tryCatch(
+			makeMemoryRepo(getDb(this.env)).listActive(userId)
+		);
+		if (!records.success) {
 			// Memory injection is enrichment — a lookup failure must never break
 			// the turn. Degrade to no memory rather than throwing.
-			console.error("[memory] active lookup failed:", error);
+			console.error("[memory] active lookup failed:", records.error);
 			return "";
 		}
+		return buildMemoryBlock(records.data);
 	}
 
 	async onChatMessage(
@@ -342,24 +343,27 @@ export class MastersChatAgent extends AIChatAgent<Env> {
 	private async extractMemoryForTurn(): Promise<void> {
 		const identity = this.lastTurnIdentity;
 		if (!identity?.isAuthenticated) return;
-		try {
-			const messages = await convertToModelMessages(this.messages);
-			const summary = await runMemoryExtraction(this.env, {
-				userId: identity.userId,
-				threadId: this.name,
-				messages
+		const extraction = await tryCatch(
+			(async () =>
+				runMemoryExtraction(this.env, {
+					userId: identity.userId,
+					threadId: this.name,
+					messages: await convertToModelMessages(this.messages)
+				}))()
+		);
+		if (!extraction.success) {
+			console.error("[memory] extraction failed:", extraction.error);
+			return;
+		}
+		const summary = extraction.data;
+		if (summary.candidates > 0) {
+			logSpanMetadata({
+				memoryCandidates: summary.candidates,
+				memoryWritten: summary.written,
+				memoryConfirmed: summary.confirmed,
+				memoryDeduplicated: summary.deduplicated,
+				memoryRejected: summary.rejected
 			});
-			if (summary.candidates > 0) {
-				logSpanMetadata({
-					memoryCandidates: summary.candidates,
-					memoryWritten: summary.written,
-					memoryConfirmed: summary.confirmed,
-					memoryDeduplicated: summary.deduplicated,
-					memoryRejected: summary.rejected
-				});
-			}
-		} catch (error) {
-			console.error("[memory] extraction failed:", error);
 		}
 	}
 

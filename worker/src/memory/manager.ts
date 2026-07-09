@@ -4,7 +4,12 @@
 
 import type { ModelMessage } from "ai";
 import { getDb } from "../db";
-import { makeMemoryRepo, type MemoryRepo, type PromoteOutcome } from "../repository/memory";
+import {
+	makeMemoryRepo,
+	type MemoryRepo,
+	type PromoteOutcome
+} from "../repository/memory";
+import { tryCatch } from "../../../utils/tryCatch";
 import type { Env } from "../env";
 import {
 	buildExtractionTranscript,
@@ -46,7 +51,13 @@ function emptySummary(): MemoryExtractionSummary {
 
 export async function runMemoryExtraction(
 	env: Env,
-	{ userId, threadId, messages, repo, generateObjectFn }: RunMemoryExtractionArgs
+	{
+		userId,
+		threadId,
+		messages,
+		repo,
+		generateObjectFn
+	}: RunMemoryExtractionArgs
 ): Promise<MemoryExtractionSummary> {
 	if (!isMemoryExtractionEnabled(env)) return emptySummary();
 	if (!env.THREAD_INDEX) return emptySummary();
@@ -68,9 +79,16 @@ export async function runMemoryExtraction(
 		// Sequential within a run for readable outcomes; the cross-run / cross-DO
 		// invariant (no duplicate live rows for the same user+content) is enforced
 		// at the repository boundary via the partial unique index in promote(),
-		// not by this ordering.
+		// not by this ordering. Each promote is isolated so one flaky write can't
+		// abort the rest of the batch.
 		// eslint-disable-next-line no-await-in-loop
-		outcomes.push(await memoryRepo.promote(userId, candidate));
+		const promoted = await tryCatch(memoryRepo.promote(userId, candidate));
+		if (promoted.success) {
+			outcomes.push(promoted.data);
+		} else {
+			console.error("[memory] promote failed:", promoted.error);
+			outcomes.push({ outcome: "rejected", reason: "promotion error" });
+		}
 	}
 
 	const summary: MemoryExtractionSummary = {
