@@ -2,7 +2,7 @@ name: Build and Test
 
 on:
   pull_request:
-    branches: [main]
+    branches: [main, develop]
 
 env:
   ANON_ID_SECRET: ${{ secrets.ANON_ID_SECRET }}
@@ -13,26 +13,26 @@ env:
   UPSTASH_REDIS_REST_TOKEN: ${{ secrets.UPSTASH_REDIS_REST_TOKEN }}
   UPSTASH_REDIS_REST_URL: ${{ secrets.UPSTASH_REDIS_REST_URL }}
 
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build-test-lint:
     runs-on: ubuntu-latest
 
-    strategy:
-      matrix:
-        node-version: [22.x]
-
     steps:
       - name: Check out Git repository
-        uses: actions/checkout@v3
+        uses: actions/checkout@v5
 
-      - name: Set up Node.js ${{ matrix.node-version }}
-        uses: actions/setup-node@v3
+      - name: Set up Node.js
+        uses: actions/setup-node@v5
         with:
-          node-version: ${{ matrix.node-version }}
+          node-version: 22
           cache: "yarn"
 
       - name: Install dependencies
-        run: yarn install
+        run: yarn install --frozen-lockfile
 
       - name: Run tests
         run: yarn test
@@ -42,6 +42,9 @@ jobs:
 
       - name: Type-check worker package
         run: yarn worker:tsc
+
+      - name: Validate D1 migrations against local D1
+        run: npx wrangler d1 migrations apply masters-dev --local --config worker/wrangler.jsonc
 
       - name: Build the project
         run: yarn build
