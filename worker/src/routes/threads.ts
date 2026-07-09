@@ -4,9 +4,11 @@ import { z } from "zod";
 import { verifyAnonId } from "../anonId";
 import { getDb } from "../db";
 import { makeFeedbackRepo } from "../repository/feedback";
+import { makeMemoryRepo } from "../repository/memory";
 import { makeThreadRepo } from "../repository/threads";
 import { makeUserApiKeyRepo } from "../repository/userApiKeys";
 import { redisPipeline } from "../redis";
+import { tryCatch } from "../../../utils/tryCatch";
 import type { NewThread } from "../../db/schema";
 import type { Env } from "../env";
 
@@ -128,23 +130,43 @@ export async function deleteAllForUser(
 	auth: AuthedRequest
 ): Promise<Response> {
 	const repo = makeThreadRepo(getDb(env));
-	const rows = await repo.listForUser(auth.userId);
 
-	await Promise.allSettled(
-		rows.map(async (r) => {
-			try {
-				const agent = await getAgentByName(env.MastersChatAgent, r.threadId);
-				await agent.clearHistory();
-			} catch {
-				// ignored
-			}
-		})
+	// A D1 failure anywhere in the cascade must come back as a normalized 5xx —
+	// an unhandled throw would escape route dispatch and return a CORS-less 500.
+	const cascade = await tryCatch(
+		(async () => {
+			const rows = await repo.listForUser(auth.userId);
+
+			await Promise.allSettled(
+				rows.map(async (r) => {
+					try {
+						const agent = await getAgentByName(
+							env.MastersChatAgent,
+							r.threadId
+						);
+						await agent.clearHistory();
+					} catch {
+						// ignored
+					}
+				})
+			);
+
+			await makeFeedbackRepo(getDb(env)).deleteAllForUser(auth.userId);
+			await makeUserApiKeyRepo(getDb(env)).deleteAllForUser(auth.userId);
+			// Long-term memory is the most sensitive derived artifact we hold about a
+			// user (the article's GDPR concern), so the account-delete cascade must wipe
+			// it alongside threads, feedback, and keys.
+			await makeMemoryRepo(getDb(env)).deleteAllForUser(auth.userId);
+
+			return repo.deleteAllForUser(auth.userId);
+		})()
 	);
-
-	await makeFeedbackRepo(getDb(env)).deleteAllForUser(auth.userId);
-	await makeUserApiKeyRepo(getDb(env)).deleteAllForUser(auth.userId);
-
-	const removed = await repo.deleteAllForUser(auth.userId);
+	if (!cascade.success) {
+		// eslint-disable-next-line no-console
+		console.error("Error deleting user data:", cascade.error);
+		return json({ error: "Error deleting user" }, 500);
+	}
+	const removed = cascade.data;
 
 	// For authed users, finish the cascade the old Next /api/delete-user route
 	// performed after hitting the worker: wipe per-user Redis quota counters,
