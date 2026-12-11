@@ -19,11 +19,7 @@ import {
 	postFeedback
 } from "./routes/feedback";
 import { nameThread, nameThreadBodySchema } from "./routes/name-thread";
-import {
-	deleteAllMemory,
-	deleteMemoryItem,
-	getMemory
-} from "./routes/memory";
+import { deleteAllMemory, deleteMemoryItem, getMemory } from "./routes/memory";
 import {
 	deleteKeyBodySchema,
 	deleteUserKey,
@@ -34,6 +30,7 @@ import {
 import { getUsage } from "./routes/usage";
 import { issueAnonId } from "./routes/anon-id";
 import { resolveAllowedOrigin } from "./cors";
+import { pingVectorIndex } from "./keep-alive";
 import type { Env } from "./env";
 
 export { MastersChatAgent };
@@ -84,7 +81,9 @@ async function handleAuthenticated(
 		// authenticateAgentConnection already logs the specific reason
 		// server-side; keep the external body generic so 401s never leak it.
 		// eslint-disable-next-line no-console
-		console.warn(`[auth] 401 on ${request.method} ${new URL(request.url).pathname}`);
+		console.warn(
+			`[auth] 401 on ${request.method} ${new URL(request.url).pathname}`
+		);
 		return new Response("Unauthorized", { status: 401 });
 	}
 	return handler(auth.userId);
@@ -230,8 +229,7 @@ export default {
 					if (!parsed.success) {
 						return new Response(
 							JSON.stringify({
-								error:
-									parsed.error.issues[0]?.message ?? "Invalid request.",
+								error: parsed.error.issues[0]?.message ?? "Invalid request.",
 								issues: parsed.error.issues
 							}),
 							{
@@ -456,5 +454,9 @@ export default {
 		});
 
 		return response ?? new Response("Not found", { status: 404 });
+	},
+
+	async scheduled(_controller: ScheduledController, env: Env): Promise<void> {
+		await pingVectorIndex(env);
 	}
 } satisfies ExportedHandler<Env>;

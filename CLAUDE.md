@@ -53,6 +53,7 @@ File-based TanStack Router under `src/routes/` (tree generated to `src/routeTree
 - `GET/POST /threads`, `DELETE /threads/:id`, `POST /threads/claim-anon` — thread index (D1). `claim-anon` re-keys anon rows to the signed-in Clerk user (ticket + `anonId` query).
 - `DELETE /users/me` — cascade-delete every D1 row + DO history, wipe Redis quota, and delete the Clerk identity for the caller (self-contained; called directly by the SPA with a ticket).
 - `/agents/masters-chat-agent/<threadId>` — WebSocket upgrade + REST (`get-messages`). Routed by `routeAgentRequest`.
+- `scheduled` (Cron Trigger, daily 06:00 UTC, preview + production) — one top-1 query to Upstash Vector (`keep-alive.ts`) so the index isn't hibernated for inactivity.
 
 ### Auth
 
@@ -109,6 +110,7 @@ Chat history lives in the per-thread DO's SQLite (`maxPersistedMessages = 200`).
   - `redis.ts` — shared Upstash REST pipeline helper.
   - `routes/{threads,usage,name-thread,anon-id}.ts` — REST handlers (thread index, usage, naming, anon-id mint).
   - `tools/rag-search.ts` — Upstash Vector RAG.
+  - `keep-alive.ts` — daily Upstash Vector ping run by the Cron Trigger.
   - `anonId.ts` — mirror of `utils/anonId.ts` (sign + verify).
 
 ### State management
