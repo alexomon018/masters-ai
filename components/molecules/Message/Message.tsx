@@ -305,7 +305,7 @@ const Message: React.FC<MessageProps> = ({
 				// JS load event, which flashes the fallback on every remount even
 				// when the logo is cached — visible as a flicker on thread switch.
 				<img
-					src="https://frontendmasters.com/static-assets/core/m-transparent.webp"
+					src="https://master.dev/static-assets/core/m-transparent.webp"
 					alt="@masters"
 					width={50}
 					height={50}
