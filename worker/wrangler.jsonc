@@ -46,6 +46,11 @@
 		// and NEXT_PUBLIC_WORKER_URL point here. Not a separate product env.
 		"preview": {
 			"name": "masters-ai-agent-preview",
+			// Daily Upstash Vector query so the index never sits idle long
+			// enough to be hibernated (see src/keep-alive.ts).
+			"triggers": {
+				"crons": ["0 6 * * *"]
+			},
 			"vars": {
 				"ALLOWED_ORIGINS": "http://localhost:3000,https://masters-ai.vercel.app,https://*.vercel.app,https://dev.femasters.guru",
 				"BRAINTRUST_ENV": "preview"
@@ -75,6 +80,9 @@
 		},
 		"production": {
 			"name": "masters-ai-agent",
+			"triggers": {
+				"crons": ["0 6 * * *"]
+			},
 			"vars": {
 				"ALLOWED_ORIGINS": "https://masters-ai.vercel.app,https://femasters.guru,https://*.femasters.guru",
 				"BRAINTRUST_ENV": "production"
